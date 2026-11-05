@@ -222,6 +222,53 @@ def _range_start_row(read_range: str) -> int:
         return int(m2.group(1))
     return 1
 
+# Aba oculta com o que o alinhamento apagou por "Não Alinha" (aba, id, data).
+# O raspador lê esta aba para não gravar de novo, nas rodadas seguintes, o item
+# que acabou de sair (e não mandar de novo no email nem pagar outra classificação).
+ABA_DESCARTADAS = "_descartadas"
+DESCARTADAS_DIAS = int(os.getenv("DESCARTADAS_DIAS", "5"))
+
+
+def _registrar_descartadas(sh, aba, ids):
+    """Acrescenta (aba, id, data) na aba oculta e apaga o que passou de
+    DESCARTADAS_DIAS. Falha aqui não pode impedir a limpeza da aba."""
+    ids = [str(i).strip() for i in ids if str(i).strip()]
+    if not ids:
+        return
+    try:
+        try:
+            wsd = sh.worksheet(ABA_DESCARTADAS)
+        except gspread.WorksheetNotFound:
+            wsd = sh.add_worksheet(ABA_DESCARTADAS, rows=2, cols=3)
+            wsd.update([["aba", "id", "data"]], "A1")
+            sh.batch_update({"requests": [{"updateSheetProperties": {
+                "properties": {"sheetId": wsd.id, "hidden": True},
+                "fields": "hidden"}}]})
+        agora = pd.Timestamp.now(tz="America/Sao_Paulo")
+        hoje = agora.strftime("%Y-%m-%d")
+        corte = (agora - pd.Timedelta(days=DESCARTADAS_DIAS)).strftime("%Y-%m-%d")
+        vals = wsd.get_all_values()
+        antigos = [r[:3] for r in vals[1:] if len(r) >= 3 and r[2] >= corte]
+        linhas = [["aba", "id", "data"]] + antigos + [[aba, i, hoje] for i in ids]
+        wsd.clear()
+        wsd.resize(rows=len(linhas), cols=3)
+        wsd.update(linhas, "A1", value_input_option="RAW")
+    except Exception as e:
+        print(f"[{aba}] aviso: não registrei os descartados ({e})")
+
+
+def _apagar_linhas(ws, linhas_1based):
+    """Apaga as linhas numa chamada só, de baixo para cima."""
+    linhas = sorted({int(r) for r in linhas_1based if int(r) >= 2}, reverse=True)
+    if not linhas:
+        return 0
+    reqs = [{"deleteDimension": {"range": {"sheetId": ws.id, "dimension": "ROWS",
+             "startIndex": r - 1, "endIndex": r}}} for r in linhas]
+    for k in range(0, len(reqs), 500):
+        ws.spreadsheet.batch_update({"requests": reqs[k:k + 500]})
+    return len(linhas)
+
+
 def _is_nao_se_aplica(v):
     s = str(v).strip().lower()
     return s in (
@@ -244,7 +291,7 @@ def _delete_rows_in_chunks(ws, rows_1based, chunk_size=80):
 
 def process_sheet(ws):
     title = ws.title.strip()
-    if title.lower() == "giro de notícias":
+    if title.lower() == "giro de notícias" or title == ABA_DESCARTADAS:
         print(f"⏭️ Pulando aba '{title}'.")
         return
 
@@ -295,7 +342,7 @@ def process_sheet(ws):
     if not DELETE_NAO_SE_APLICA:
         return
 
-    print(f"[{title}] 🧹 removendo linhas com 'Não se aplica'...")
+    print(f"[{title}] 🧹 removendo linhas com 'Não se aplica' e 'Não Alinha'...")
     start_row = _range_start_row(READ_RANGE)
     data_start_row = start_row + 1
 
@@ -305,12 +352,16 @@ def process_sheet(ws):
         return
 
     idx_to_drop = [i for i in range(len(df)) if _is_nao_se_aplica(df.at[i, col_alinh])]
-    if not idx_to_drop:
-        print(f"[{title}] nada para remover.")
-        return
-
     sheet_rows_to_delete = [data_start_row + i for i in idx_to_drop]
-    deleted = _delete_rows_in_chunks(ws, sheet_rows_to_delete, chunk_size=DELETE_CHUNK_SIZE)
+
+    # "Não Alinha" também sai, e o UID vai para a aba _descartadas.
+    if "UID" in df.columns:
+        idx_nao = [i for i in range(len(df))
+                   if str(df.at[i, col_alinh]).strip().lower() in ("não alinha", "nao alinha")]
+        if idx_nao:
+            _registrar_descartadas(sh, title, [df.at[i, "UID"] for i in idx_nao])
+            sheet_rows_to_delete += [data_start_row + i for i in idx_nao]
+    deleted = _apagar_linhas(ws, sheet_rows_to_delete)
     print(f"[{title}] ✅ removidas {deleted} linhas.")
 
 def main():

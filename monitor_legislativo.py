@@ -919,6 +919,15 @@ def insert_por_cliente_top(df_total: pd.DataFrame):
     sh = _open_sheet(SPREADSHEET_ID_CLIENTES)
     df_total = _normalize_columns(df_total)
 
+    # UIDs que o alinhamento apagou por "Não Alinha" (aba oculta _descartadas).
+    descartadas: dict[str, set[str]] = {}
+    try:
+        for r in sh.worksheet("_descartadas").get_all_values()[1:]:
+            if len(r) >= 2:
+                descartadas.setdefault(r[0], set()).add(r[1])
+    except Exception:
+        pass
+
     all_clients = list(CLIENT_THEME.keys())
     for client in all_clients:
         mask = df_total["Clientes"].str.contains(rf'(^|;\s*){re.escape(client)}(\s*;|$)', case=False, na=False)
@@ -935,7 +944,7 @@ def insert_por_cliente_top(df_total: pd.DataFrame):
             print(f"[{sheet_name}] não deu para abrir nem criar a aba na planilha de clientes: {e}")
             continue
 
-        exists = _existing_uids(ws)
+        exists = _existing_uids(ws) | descartadas.get(sheet_name, set())
         new_df = sub[~sub["UID"].isin(exists)].copy()
         if new_df.empty:
             print(f"[{sheet_name}] nada novo para inserir.")
