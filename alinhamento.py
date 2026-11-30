@@ -1,6 +1,7 @@
 import os, time, json, re, random
 import pandas as pd
 import gspread
+from sheets_espera import ClienteComEspera
 from gspread_dataframe import set_with_dataframe
 from google.oauth2.service_account import Credentials
 from google import genai
@@ -148,7 +149,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive",
 ]
 creds = Credentials.from_service_account_file(CREDENTIALS_JSON, scopes=SCOPES)
-gc = gspread.authorize(creds)
+gc = gspread.authorize(creds, http_client=ClienteComEspera)
 sh = gc.open_by_key(SPREADSHEET_ID_CLIENTES)
 
 def read_sheet_df(ws, read_range: str = "") -> pd.DataFrame:

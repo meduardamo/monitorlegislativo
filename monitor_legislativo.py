@@ -765,11 +765,12 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 def _open_sheet(spreadsheet_id: str):
     import gspread
+    from sheets_espera import ClienteComEspera
     from google.oauth2.service_account import Credentials
     scopes = ["https://www.googleapis.com/auth/spreadsheets",
               "https://www.googleapis.com/auth/drive"]
     creds = Credentials.from_service_account_file(CREDENTIALS_JSON, scopes=scopes)
-    gc = gspread.authorize(creds)
+    gc = gspread.authorize(creds, http_client=ClienteComEspera)
     return gc.open_by_key(spreadsheet_id)
 
 _MOLDE_CABECALHO: dict[str, list[str]] = {}
