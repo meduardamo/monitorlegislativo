@@ -1,6 +1,9 @@
 name: Monitor Legislativo
 
 on:
+  # Horário principal vem do cron-job.org (repository_dispatch "monitor-legislativo"),
+  # que dispara na hora certa. O schedule abaixo fica de reserva: o Actions atrasa
+  # de 25 min a 3 h, e a janela de 3 dias do script cobre o atraso.
   schedule:
     - cron: "18 11 * * *"  # 08:18 BRT
     - cron: "18 15 * * *"  # 12:18 BRT
@@ -13,6 +16,18 @@ on:
         description: "Backfill de um dia (YYYY-MM-DD). Vazio = hoje."
         required: false
         default: ""
+  repository_dispatch:
+    types: [monitor-legislativo]
+
+permissions:
+  contents: read
+  actions: write   # para religar o próprio workflow (último passo)
+
+# disparo externo + reserva podem coincidir; duas rodadas juntas leem a planilha
+# antes de qualquer uma gravar e duplicam linhas
+concurrency:
+  group: monitor-legislativo
+  cancel-in-progress: false
 
 jobs:
   run:
@@ -61,3 +76,11 @@ jobs:
           # ALIGN_READ_RANGE: "A1:Z5000"
         run: |
           python alinhamento.py
+
+      # O GitHub desliga workflow agendado de repositório sem commit há 60 dias.
+      # Religar a cada rodada zera a conta.
+      - name: Manter o agendamento ligado
+        if: always()
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/main.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

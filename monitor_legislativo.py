@@ -931,7 +931,7 @@ def insert_por_cliente_top(df_total: pd.DataFrame):
 
     all_clients = list(CLIENT_THEME.keys())
     for client in all_clients:
-        mask = df_total["Clientes"].str.contains(rf'(^|;\s*){re.escape(client)}(\s*;|$)', case=False, na=False)
+        mask = df_total["Clientes"].str.contains(rf'(?:^|;\s*){re.escape(client)}(?:\s*;|$)', case=False, na=False)
         sub = df_total[mask].copy()
         sheet_name = client
 
