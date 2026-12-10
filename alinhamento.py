@@ -17,7 +17,7 @@ assert SPREADSHEET_ID_CLIENTES, "Defina o secret SPREADSHEET_ID_CLIENTES."
 CREDENTIALS_JSON = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "credentials.json")
 
 EMENTA_COL = os.getenv("ALIGN_COL_EMENTA", "Ementa")
-OUT_ALINH_COL = os.getenv("ALIGN_COL_SAIDA1", "Alinhamento")
+OUT_ALINH_COL = os.getenv("ALIGN_COL_SAIDA1", "Relevância")
 OUT_JUST_COL  = os.getenv("ALIGN_COL_SAIDA2", "Justificativa")
 
 BATCH_SIZE = int(os.getenv("ALIGN_BATCH_SIZE", "20"))
@@ -323,6 +323,9 @@ def process_sheet(ws):
         return
 
     df.columns = [c.strip() for c in df.columns]
+    # Coluna se chamava Alinhamento até 10/12/2026: renomeia e regrava com o nome novo.
+    if OUT_ALINH_COL not in df.columns and "Alinhamento" in df.columns:
+        df = df.rename(columns={"Alinhamento": OUT_ALINH_COL})
 
     if OUT_ALINH_COL not in df.columns:
         df[OUT_ALINH_COL] = ""
