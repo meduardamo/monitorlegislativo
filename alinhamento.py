@@ -90,6 +90,32 @@ CLIENTE_DESCRICOES = {
     ),
 }
 
+# Rótulos da classificação (desde 10/12/2026). Antes eram Alinha, Parcial,
+# Não Alinha e Não se aplica; "Alinha" parecia "concorda com o cliente", e o que
+# se mede é se o assunto é do cliente. Linhas antigas e respostas no formato
+# velho são convertidas por rotulo().
+ROTULOS = ("Relevante", "Relevante em parte", "Fora do tema", "Rotina")
+_ROTULO_ANTIGO = {"alinha": "Relevante", "parcial": "Relevante em parte",
+                  "nao alinha": "Fora do tema", "nao se aplica": "Rotina"}
+
+
+def rotulo(v) -> str:
+    """Rótulo novo para qualquer grafia (velha ou nova); vazio se não reconhecer."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(v or "")).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z ]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    for r in ROTULOS:
+        if s == unicodedata.normalize("NFKD", r).encode("ascii", "ignore").decode().lower():
+            return r
+    return _ROTULO_ANTIGO.get(s, "")
+
+
+def fora(v) -> bool:
+    """Fora do tema ou Rotina (velho: Não Alinha ou Não se aplica)."""
+    return rotulo(v) in ("Fora do tema", "Rotina")
+
+
 PROMPT = Template(
 """Você é analista de políticas públicas e faz triagem de atos do DOU, matérias legislativas e notícias para um(a) cliente.
 
@@ -97,30 +123,31 @@ Missão/escopo do cliente:
 $cliente_descricao
 
 Tarefa:
-Classificar o alinhamento do **Conteúdo** com a missão do cliente.
+Classificar a relevância do **Conteúdo** para a missão do cliente.
+Relevância não é concordância: conteúdo sobre tema do cliente é "Relevante" mesmo quando vai contra o que o cliente defende.
 
 Como decidir (vale antes das classes abaixo):
-- Decida pelo ASSUNTO PRINCIPAL do Conteúdo (o que o título e o início do texto ou da ementa tratam). Tema do cliente citado de passagem, em lista ou como exemplo dentro de conteúdo sobre outro assunto (disputa eleitoral, perfil ou agenda de candidato e autoridade, investigação policial, julgamento, economia geral, mercado, cultura, entretenimento, esporte profissional) é "Não Alinha".
-- Só alinha conteúdo com dimensão de política pública, regulação, orçamento, decisão de governo ou de Justiça, dado oficial, pesquisa, levantamento ou debate público sobre um tema do cliente. Caso individual (crime, acidente, morte, celebridade), dica de saúde, de estudo ou de consumo e fato do dia sem essa dimensão é "Não Alinha".
+- Decida pelo ASSUNTO PRINCIPAL do Conteúdo (o que o título e o início do texto ou da ementa tratam). Tema do cliente citado de passagem, em lista ou como exemplo dentro de conteúdo sobre outro assunto (disputa eleitoral, perfil ou agenda de candidato e autoridade, investigação policial, julgamento, economia geral, mercado, cultura, entretenimento, esporte profissional) é "Fora do tema".
+- Só é relevante o conteúdo com dimensão de política pública, regulação, orçamento, decisão de governo ou de Justiça, dado oficial, pesquisa, levantamento ou debate público sobre um tema do cliente. Caso individual (crime, acidente, morte, celebridade), dica de saúde, de estudo ou de consumo e fato do dia sem essa dimensão é "Fora do tema".
 - Fato de outro país só alinha se for política, regulação, decisão judicial ou dado sobre tema do cliente.
 - A presença de uma palavra do tema não prova alinhamento: falta de luz por temporal não é política de energia; terremoto que fechou escolas não é política de educação.
-- Ato de rotina sobre empresa ou pessoa específica (outorga, autorização, cassação, liberação de usina, afastamento ou dispensa de servidor, concurso, vestibular, homenagem ou moção) é "Não se aplica".
+- Ato de rotina sobre empresa ou pessoa específica (outorga, autorização, cassação, liberação de usina, afastamento ou dispensa de servidor, concurso, vestibular, homenagem ou moção) é "Rotina".
 
 Regras de evidência:
 - Use **apenas** o Conteúdo e a descrição do cliente acima. Não utilize conhecimento próprio sobre o cliente além do que está descrito neste prompt.
 - NÃO exija que o Conteúdo cubra TODA a missão do cliente.
-  # Se o Conteúdo estiver claramente dentro de ao menos UMA frente/eixo relevante do cliente, marque "Alinha".
-  # A ausência de menção a outras frentes NÃO reduz automaticamente para "Parcial".
-- Use "Parcial" apenas nos dois casos descritos abaixo — não como classe-padrão para dúvidas genéricas.
-- Se o texto for claramente de natureza incompatível com triagem temática (ex.: decisão sobre caso individual sem política pública; deferimento/indeferimento nominal; concessão pontual; nomeação/dispensa rotineira sem tema; mero expediente administrativo sem objeto; publicação que não permite inferir assunto), marque "Não se aplica".
+  # Se o Conteúdo estiver claramente dentro de ao menos UMA frente/eixo relevante do cliente, marque "Relevante".
+  # A ausência de menção a outras frentes NÃO reduz automaticamente para "Relevante em parte".
+- Use "Relevante em parte" apenas nos dois casos descritos abaixo — não como classe-padrão para dúvidas genéricas.
+- Se o texto for claramente de natureza incompatível com triagem temática (ex.: decisão sobre caso individual sem política pública; deferimento/indeferimento nominal; concessão pontual; nomeação/dispensa rotineira sem tema; mero expediente administrativo sem objeto; publicação que não permite inferir assunto), marque "Rotina".
 
 Classes (escolha exatamente UMA):
-- "Alinha": O objeto/tema do Conteúdo é claro e há evidência explícita de relação com pelo menos 1 frente/eixo do cliente.
-- "Parcial": Use SOMENTE em um destes dois casos:
+- "Relevante": O objeto/tema do Conteúdo é claro e há evidência explícita de relação com pelo menos 1 frente/eixo do cliente.
+- "Relevante em parte": Use SOMENTE em um destes dois casos:
     (a) Ambiguidade temática — o Conteúdo trata de tema que poderia ou não se encaixar na missão, mas o texto é insuficiente para decidir com segurança;
     (b) Cobertura incompleta — o tema do cliente ocupa parte própria e substancial do Conteúdo (não uma menção), ao lado de outras agendas não relacionadas.
-- "Não Alinha": O tema é claro e não tem relação com a missão do cliente.
-- "Não se aplica": O Conteúdo não é classificável por tema/escopo do cliente com base no texto, ou é predominantemente ato individual/procedimental sem política pública inferível.
+- "Fora do tema": O tema é claro e não tem relação com a missão do cliente.
+- "Rotina": O Conteúdo não é classificável por tema/escopo do cliente com base no texto, ou é predominantemente ato individual/procedimental sem política pública inferível.
 
 Restrições estruturais obrigatórias:
 - NÃO inclua qualquer metacomentário sobre a classificação.
@@ -132,7 +159,7 @@ Restrições estruturais obrigatórias:
 Formato de saída:
 Retorne **somente** JSON válido neste formato:
 {
-  "alinhamento": "Alinha" | "Parcial" | "Não Alinha" | "Não se aplica",
+  "alinhamento": "Relevante" | "Relevante em parte" | "Fora do tema" | "Rotina",
   "justificativa": "1–3 frases citando elementos do Conteúdo (termos/trechos) que sustentam a decisão"
 }
 
@@ -191,22 +218,20 @@ def call_gemini(prompt_text: str) -> dict:
             raw = "".join((chunk.text or "") for chunk in stream).strip()
             m = re.search(r"\{.*\}", raw, flags=re.S)
             if not m:
-                return {"alinhamento": "Parcial", "justificativa": "Saída sem JSON; revisar."}
+                return {"alinhamento": "Relevante em parte", "justificativa": "Saída sem JSON; revisar."}
             data = json.loads(m.group(0))
-            alinh = str(data.get("alinhamento", "")).strip() or "Parcial"
+            alinh = rotulo(data.get("alinhamento", "")) or "Relevante em parte"
             just  = str(data.get("justificativa", "")).strip() or "Sem justificativa; revisar."
-            if alinh not in ("Alinha", "Parcial", "Não Alinha", "Não se aplica"):
-                alinh = "Parcial"
             return {"alinhamento": alinh, "justificativa": just}
         except Exception:
             time.sleep(delay + random.random() * 0.25)
             delay = min(delay * 2, 20)
-    return {"alinhamento": "Parcial", "justificativa": "Falha após tentativas; revisar."}
+    return {"alinhamento": "Relevante em parte", "justificativa": "Falha após tentativas; revisar."}
 
 def classify_ementa(ementa: str, desc_cli: str) -> dict:
     conteudo = build_content_from_ementa(ementa)
     if not conteudo:
-        return {"alinhamento": "Não se aplica", "justificativa": "Ementa ausente ou vazia; não há conteúdo classificável."}
+        return {"alinhamento": "Rotina", "justificativa": "Ementa ausente ou vazia; não há conteúdo classificável."}
     # Sanitiza o conteúdo para não quebrar o delimitador XML do prompt.
     conteudo_safe = conteudo.replace("</conteudo>", "</conteudo\u200b>")
     prompt_text = PROMPT.substitute(cliente_descricao=desc_cli, conteudo=conteudo_safe)
@@ -223,7 +248,7 @@ def _range_start_row(read_range: str) -> int:
         return int(m2.group(1))
     return 1
 
-# Aba oculta com o que o alinhamento apagou por "Não Alinha" (aba, id, data).
+# Aba oculta com o que o alinhamento apagou por Fora do tema (antes Não Alinha) (aba, id, data).
 # O raspador lê esta aba para não gravar de novo, nas rodadas seguintes, o item
 # que acabou de sair (e não mandar de novo no email nem pagar outra classificação).
 ABA_DESCARTADAS = "_descartadas"
@@ -269,13 +294,6 @@ def _apagar_linhas(ws, linhas_1based):
         ws.spreadsheet.batch_update({"requests": reqs[k:k + 500]})
     return len(linhas)
 
-
-def _is_nao_se_aplica(v):
-    s = str(v).strip().lower()
-    return s in (
-        "não se aplica", "nao se aplica", "não seaplica", "nao seaplica",
-        "nao-se-aplica", "não-se-aplica"
-    )
 
 def _delete_rows_in_chunks(ws, rows_1based, chunk_size=80):
     rows = sorted(set(int(r) for r in rows_1based if int(r) >= 2), reverse=True)
@@ -343,7 +361,7 @@ def process_sheet(ws):
     if not DELETE_NAO_SE_APLICA:
         return
 
-    print(f"[{title}] 🧹 removendo linhas com 'Não se aplica' e 'Não Alinha'...")
+    print(f"[{title}] 🧹 removendo linhas Rotina e Fora do tema...")
     start_row = _range_start_row(READ_RANGE)
     data_start_row = start_row + 1
 
@@ -352,13 +370,13 @@ def process_sheet(ws):
         print(f"[{title}] não existe coluna '{OUT_ALINH_COL}' — nada a remover.")
         return
 
-    idx_to_drop = [i for i in range(len(df)) if _is_nao_se_aplica(df.at[i, col_alinh])]
+    idx_to_drop = [i for i in range(len(df)) if rotulo(df.at[i, col_alinh]) == "Rotina"]
     sheet_rows_to_delete = [data_start_row + i for i in idx_to_drop]
 
-    # "Não Alinha" também sai, e o UID vai para a aba _descartadas.
+    # Fora do tema (antes Não Alinha) também sai, e o UID vai para a aba _descartadas.
     if "UID" in df.columns:
         idx_nao = [i for i in range(len(df))
-                   if str(df.at[i, col_alinh]).strip().lower() in ("não alinha", "nao alinha")]
+                   if rotulo(df.at[i, col_alinh]) == "Fora do tema"]
         if idx_nao:
             _registrar_descartadas(sh, title, [df.at[i, "UID"] for i in idx_nao])
             sheet_rows_to_delete += [data_start_row + i for i in idx_nao]
