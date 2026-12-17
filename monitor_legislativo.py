@@ -1,4 +1,5 @@
 import os, re, sys, time, requests, pandas as pd, unicodedata
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
@@ -188,6 +189,9 @@ def _get_senado(url, **kw):
         return _sess.get(url, **kw2)
 
 # Mapa: Cliente → Tema → Keywords (whole-word)
+# Quem manda nas palavras-chave é a planilha "Eixo | Escopo e palavras-chave dos
+# clientes", lida a cada rodada (palavras_planilha.py). Este bloco diz quais são os
+# clientes e o tema de cada um, e é a reserva se a planilha não abrir.
 CLIENT_THEME_DATA = """
 ISG|Educação|tempo integral; fundeb; ensino técnico profissionalizante; educação profissional e tecnológica; ensino médio [exceto em: exame nacional do ensino médio]; infraestrutura escolar; ensino fundamental integral; plano nacional de educação; programa pé-de-meia; pneerq; conselho nacional de educação; pdde; sne; sistema nacional de educação; celular nas escolas; conselhos de educação; educação domiciliar; ensino domiciliar; homeschooling; política nacional de alfabetização; compromisso nacional criança alfabetizada; criança alfabetizada; políticas de alfabetização; meta de alfabetização; alfabetização estruturada; saeb; sistema de avaliação da educação básica; ideb; índice de desenvolvimento da educação básica; evasão escolar; FNDE [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; fundo nacional de desenvolvimento da educação [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]
 IU|Educação|recomposição da aprendizagem; recomposição das aprendizagens; recomposição de aprendizagens; educação em tempo integral; fundeb; educação e equidade; educação profissional e tecnológica; ensino técnico profissionalizante; gestão educacional; diretores escolares; magistério; valorização dos profissionais da educação; ensino médio [exceto em: exame nacional do ensino médio]; adaptações de escolas; infraestrutura escolar; educação ambiental [sem: animal | animais]; climatização nas escolas; plano nacional de educação; pdde; programa pé de meia; saeb; sistema de avaliação da educação básica; ideb; índice de desenvolvimento da educação básica; conselho nacional de educação; vaat; vaar; secretaria estadual de educação; celular nas escolas; ead; escolas conectadas; educação conectada; lei nº 14.172; FNDE [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; fundo nacional de desenvolvimento da educação [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; conectividade [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; internet [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; banda larga [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; eventos climáticos extremos [com: escola | escolas | escolar | escolares | ensino | aulas]
@@ -266,15 +270,63 @@ def _casa_kw(pat, regra, termos, texto: str) -> bool:
     return True
 
 
-KW_PATTERNS: list[tuple] = []
-for cliente, temas in CLIENT_THEME.items():
-    for tema, kws in temas.items():
-        for kw in kws:
-            base, regra, termos = _separar_regra(kw)
-            pat = _compile_kw_pattern(base)
-            if pat:
-                KW_PATTERNS.append((pat, cliente, tema, base, regra,
+def _monta_padroes(client_theme) -> list[tuple]:
+    padroes = []
+    for cliente, temas in client_theme.items():
+        for tema, kws in temas.items():
+            for kw in kws:
+                base, regra, termos = _separar_regra(kw)
+                pat = _compile_kw_pattern(base)
+                if pat:
+                    padroes.append((pat, cliente, tema, base, regra,
                                     [t for t in map(_compile_kw_pattern, termos) if t]))
+    return padroes
+
+
+KW_PATTERNS: list[tuple] = _monta_padroes(CLIENT_THEME)
+_PALAVRAS = None  # palavras_planilha.Palavras, depois de lida a planilha
+
+
+def carrega_palavras() -> None:
+    """Troca a lista do código pela da planilha, uma vez por rodada."""
+    global CLIENT_THEME, KW_PATTERNS, _PALAVRAS
+    from palavras_planilha import Palavras
+
+    def cliente():
+        import gspread
+        from google.oauth2.service_account import Credentials
+        from sheets_espera import ClienteComEspera
+        creds = Credentials.from_service_account_file(
+            CREDENTIALS_JSON, scopes=["https://www.googleapis.com/auth/spreadsheets"])
+        return gspread.authorize(creds, http_client=ClienteComEspera)
+
+    _PALAVRAS = Palavras(CLIENT_THEME_DATA, "Monitor legislativo", cliente)
+    CLIENT_THEME = _parse_client_theme_data(_PALAVRAS.bloco)
+    KW_PATTERNS = _monta_padroes(CLIENT_THEME)
+
+
+def tira_palavras_amplas(*dfs: pd.DataFrame) -> None:
+    """Palavra nova na planilha que trouxe resultado demais fica pausada: as
+    linhas são marcadas de novo sem ela. A proposição continua na planilha geral."""
+    global KW_PATTERNS
+    if _PALAVRAS is None:
+        return
+    ementas = [e for df in dfs if df is not None and not df.empty for e in df["Ementa"]]
+    contagem: Counter = Counter()
+    for e in ementas:
+        nt = _normalize_ws(e or "")
+        contagem.update({(cli, base) for pat, cli, _t, base, regra, termos in KW_PATTERNS
+                         if _casa_kw(pat, regra, termos, nt)})
+    amplas = _PALAVRAS.amplas(contagem)
+    if not amplas:
+        return
+    KW_PATTERNS = [p for p in KW_PATTERNS if (p[1], p[3]) not in amplas]
+    for df in dfs:
+        if df is None or df.empty:
+            continue
+        novo = [_extract_kw_client_theme(e) for e in df["Ementa"]]
+        for i, col in enumerate(("Palavras Chave", "Clientes", "Temas")):
+            df[col] = [n[i] for n in novo]
 
 def _extract_kw_client_theme(texto: str):
     nt = _normalize_ws(texto or "")
@@ -1029,6 +1081,7 @@ def _coleta_isolada(nome: str, fn):
 def main():
     print(f"Janela consultada: {inicio_iso()} a {today_iso()}"
           + (" (backfill)" if _DATA_OVERRIDE else ""))
+    carrega_palavras()
     _preload_uids()
     senado, ok_senado = _coleta_isolada("Senado", senado_df_hoje)
     camara, ok_camara = _coleta_isolada("Câmara", camara_df_hoje)
@@ -1046,6 +1099,7 @@ def main():
               f"O run seguinte cobre a janela, que é de {_JANELA_DIAS} dias.")
 
     print(f"Senado: {len(senado)} linhas | Câmara: {len(camara)} linhas")
+    tira_palavras_amplas(senado, camara)
 
     # Garante as abas (cria a que faltar; não altera cabeçalho já gravado)
     if SPREADSHEET_ID:
